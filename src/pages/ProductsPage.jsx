@@ -238,22 +238,8 @@ export default function ProductsPage({
                 </div>
               </div>
 
-              {/* 3 Prices: Cost Price, MRP, Selling Price */}
+              {/* 3 Prices: MRP, Selling Price, Purchase Cost */}
               <div className="grid grid-cols-3 gap-2">
-                <div>
-                  <label className="mb-1 block text-[11px] font-semibold text-zinc-700">
-                    Cost (₹)
-                  </label>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={form.costPrice}
-                    onChange={(e) => setForm({ ...form, costPrice: e.target.value })}
-                    placeholder="0"
-                    className="w-full rounded-lg border border-zinc-300 px-2.5 py-2 text-sm tabular-nums focus:border-zinc-900 focus:outline-none"
-                  />
-                </div>
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-zinc-700">
                     MRP (₹)
@@ -270,7 +256,7 @@ export default function ProductsPage({
                 </div>
                 <div>
                   <label className="mb-1 block text-[11px] font-semibold text-zinc-700">
-                    Sell Price *
+                    Selling Price *
                   </label>
                   <input
                     type="number"
@@ -281,6 +267,23 @@ export default function ProductsPage({
                     onChange={(e) => setForm({ ...form, sellPrice: e.target.value })}
                     placeholder="0"
                     className="w-full rounded-lg border border-zinc-300 px-2.5 py-2 text-sm font-semibold tabular-nums focus:border-zinc-900 focus:outline-none"
+                  />
+                </div>
+                <div>
+                  <label
+                    className="mb-1 block text-[11px] font-semibold text-zinc-700"
+                    title="Your purchase cost (kitne me padti hai)"
+                  >
+                    Your Cost (₹)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    value={form.costPrice}
+                    onChange={(e) => setForm({ ...form, costPrice: e.target.value })}
+                    placeholder="0"
+                    className="w-full rounded-lg border border-zinc-300 px-2.5 py-2 text-sm tabular-nums focus:border-zinc-900 focus:outline-none"
                   />
                 </div>
               </div>
