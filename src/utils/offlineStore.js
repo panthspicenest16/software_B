@@ -4,6 +4,7 @@ const KEYS = {
   SALES: "pos_offline_sales_v1",
   REPORT: "pos_offline_report_v1",
   REPORTS_MAP: "pos_offline_reports_map_v1",
+  STOCK_HISTORY_MAP: "pos_offline_stock_history_v1",
   QUEUE: "pos_offline_queue_v1",
   FAILED_OPS: "pos_offline_failed_ops_v1",
   ID_MAP: "pos_offline_id_map_v1",
@@ -170,6 +171,36 @@ export function removeCachedExpense(id) {
   const resolved = resolveId(id);
   const list = getCachedExpenses().filter((e) => e._id !== id && e._id !== resolved);
   setCachedExpenses(list);
+}
+
+// --- Stock History Cache (per productId) ---
+
+export function getCachedStockHistory(productId) {
+  const resolved = resolveId(productId);
+  if (!resolved) return [];
+  const map = readJson(KEYS.STOCK_HISTORY_MAP, {});
+  const entry = map[resolved];
+  return Array.isArray(entry?.history) ? entry.history : [];
+}
+
+export function setCachedStockHistory(productId, history) {
+  const resolved = resolveId(productId);
+  if (!resolved || !Array.isArray(history)) return;
+  const map = readJson(KEYS.STOCK_HISTORY_MAP, {});
+  map[resolved] = {
+    history: history.slice(0, 100),
+    cachedAt: new Date().toISOString(),
+  };
+  const keys = Object.keys(map);
+  if (keys.length > 50) {
+    keys.sort((a, b) =>
+      String(map[a].cachedAt || "").localeCompare(String(map[b].cachedAt || ""))
+    );
+    for (const k of keys.slice(0, keys.length - 50)) {
+      delete map[k];
+    }
+  }
+  writeJson(KEYS.STOCK_HISTORY_MAP, map);
 }
 
 // --- Rolling Sales Cache ---

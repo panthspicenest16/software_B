@@ -4,6 +4,7 @@ import {
   getCachedExpenses,
   getCachedProducts,
   getCachedReport,
+  getCachedStockHistory,
   getFailedOps,
   getLastSyncAt,
   getPendingCount,
@@ -30,6 +31,7 @@ import {
   setCachedExpenses,
   setCachedProducts,
   setCachedReport,
+  setCachedStockHistory,
   upsertCachedExpense,
   upsertCachedProduct,
 } from "../utils/offlineStore";
@@ -320,6 +322,26 @@ export const api = {
     } catch (err) {
       if (isNetworkError(err)) {
         return queueOfflineDeleteProduct(id);
+      }
+      throw err;
+    }
+  },
+
+  async getStockHistory(id) {
+    const resolved = resolveId(id);
+    if (!resolved || String(resolved).startsWith("offline_prod_")) {
+      return { history: [] };
+    }
+    if (!isOnline()) {
+      return { history: getCachedStockHistory(resolved), offline: true };
+    }
+    try {
+      const data = await rawRequest(`/api/products/${resolved}/stock-history`);
+      setCachedStockHistory(resolved, data.history || []);
+      return data;
+    } catch (err) {
+      if (isNetworkError(err)) {
+        return { history: getCachedStockHistory(resolved), offline: true };
       }
       throw err;
     }

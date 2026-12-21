@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { api } from "../api/client";
 import { compressImage } from "../utils/image";
 
 const round2 = (n) => {
@@ -32,15 +33,53 @@ export default function ProductsPage({
   const [stockFilter, setStockFilter] = useState("all");
   const [saving, setSaving] = useState(false);
   const [photoError, setPhotoError] = useState("");
+  const [selectedProductId, setSelectedProductId] = useState("");
+  const [stockHistory, setStockHistory] = useState([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historyOffline, setHistoryOffline] = useState(false);
   const fileInputRef = useRef(null);
   const scrollContainerRef = useRef(null);
+
+  const selectedProduct = useMemo(
+    () => products.find((p) => p._id === selectedProductId) || null,
+    [products, selectedProductId]
+  );
 
   useEffect(() => {
     if (form.id && !products.some((p) => p._id === form.id)) {
       setForm(EMPTY_FORM);
       if (fileInputRef.current) fileInputRef.current.value = "";
     }
-  }, [products, form.id]);
+    if (selectedProductId && !products.some((p) => p._id === selectedProductId)) {
+      setSelectedProductId("");
+      setStockHistory([]);
+    }
+  }, [products, form.id, selectedProductId]);
+
+  useEffect(() => {
+    if (!selectedProductId) {
+      setStockHistory([]);
+      return;
+    }
+    let cancelled = false;
+    setHistoryLoading(true);
+    api
+      .getStockHistory(selectedProductId)
+      .then((data) => {
+        if (cancelled) return;
+        setStockHistory(data.history || []);
+        setHistoryOffline(Boolean(data.offline));
+      })
+      .catch(() => {
+        if (!cancelled) setStockHistory([]);
+      })
+      .finally(() => {
+        if (!cancelled) setHistoryLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedProductId, selectedProduct?.stock]);
 
   const inventoryStats = useMemo(() => {
     let stockCostValue = 0;
@@ -374,7 +413,8 @@ export default function ProductsPage({
             </form>
           </section>
 
-          {/* Inventory Section */}
+          {/* Inventory + Stock History Column */}
+          <div className="space-y-4">
           <section className="rounded-xl border border-zinc-200 bg-white">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3 sm:px-5">
               <h2 className="text-sm font-bold text-zinc-900">Inventory ({filtered.length})</h2>
@@ -408,8 +448,15 @@ export default function ProductsPage({
                 <div className="divide-y divide-zinc-100 md:hidden">
                   {filtered.map((p) => {
                     const margin = round2(p.sellPrice - p.costPrice);
+                    const isSelected = selectedProductId === p._id;
                     return (
-                      <div key={p._id} className="space-y-2.5 p-3.5">
+                      <div
+                        key={p._id}
+                        onClick={() => setSelectedProductId(p._id)}
+                        className={`cursor-pointer space-y-2.5 p-3.5 transition ${
+                          isSelected ? "bg-zinc-100/80 ring-1 ring-inset ring-zinc-900" : "hover:bg-zinc-50"
+                        }`}
+                      >
                         <div className="flex items-center gap-3">
                           {p.image ? (
                             <img
@@ -448,7 +495,7 @@ export default function ProductsPage({
                           </div>
                         </div>
 
-                        <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center justify-between gap-2" onClick={(e) => e.stopPropagation()}>
                           <div className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 p-0.5">
                             <button
                               type="button"
@@ -517,8 +564,15 @@ export default function ProductsPage({
                     <tbody className="divide-y divide-zinc-100">
                       {filtered.map((p) => {
                         const margin = round2(p.sellPrice - p.costPrice);
+                        const isSelected = selectedProductId === p._id;
                         return (
-                          <tr key={p._id} className="hover:bg-zinc-50">
+                          <tr
+                            key={p._id}
+                            onClick={() => setSelectedProductId(p._id)}
+                            className={`cursor-pointer transition ${
+                              isSelected ? "bg-zinc-100/90" : "hover:bg-zinc-50"
+                            }`}
+                          >
                             <td className="px-2.5 py-2.5">
                               <div className="flex items-center gap-2.5">
                                 {p.image ? (
@@ -557,7 +611,7 @@ export default function ProductsPage({
                             >
                               ₹{margin.toFixed(2)}
                             </td>
-                            <td className="px-2.5 py-2.5 text-right">
+                            <td className="px-2.5 py-2.5 text-right" onClick={(e) => e.stopPropagation()}>
                               <div className="inline-flex items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 p-0.5">
                                 <button
                                   type="button"
@@ -586,7 +640,7 @@ export default function ProductsPage({
                                 </button>
                               </div>
                             </td>
-                            <td className="px-2.5 py-2.5 text-right whitespace-nowrap">
+                            <td className="px-2.5 py-2.5 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
                               <button
                                 type="button"
                                 onClick={() => startEdit(p)}
@@ -611,6 +665,84 @@ export default function ProductsPage({
               </>
             )}
           </section>
+
+          {/* Stock Update History Panel */}
+          <section className="rounded-xl border border-zinc-200 bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-200 px-4 py-3 sm:px-5">
+              <div>
+                <h2 className="text-sm font-bold text-zinc-900">
+                  Stock Update History
+                  {selectedProduct ? ` — ${selectedProduct.name} (${selectedProduct.unit})` : ""}
+                </h2>
+                {!selectedProduct && (
+                  <p className="mt-0.5 text-xs text-zinc-500">
+                    Click any product row above to view its stock additions, deductions, and edits.
+                  </p>
+                )}
+              </div>
+              {selectedProduct && (
+                <div className="flex items-center gap-2">
+                  {historyOffline && (
+                    <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-700">
+                      Cached
+                    </span>
+                  )}
+                  <span className="rounded-md bg-zinc-100 px-2.5 py-1 text-xs font-semibold tabular-nums text-zinc-700">
+                    Current: {selectedProduct.stock}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedProductId("")}
+                    className="cursor-pointer rounded-md border border-zinc-200 bg-white px-2.5 py-1 text-xs font-semibold text-zinc-600 hover:bg-zinc-50"
+                  >
+                    Close
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {!selectedProduct ? null : historyLoading ? (
+              <p className="py-8 text-center text-xs text-zinc-400">Loading stock history...</p>
+            ) : stockHistory.length === 0 ? (
+              <p className="py-8 text-center text-xs text-zinc-400">
+                No stock updates recorded yet for this product.
+              </p>
+            ) : (
+              <div className="overflow-x-auto p-4">
+                <table className="w-full text-xs sm:text-sm">
+                  <thead>
+                    <tr className="border-b border-zinc-200 text-left text-xs font-semibold uppercase text-zinc-500">
+                      <th className="px-2.5 py-2">Date &amp; Time</th>
+                      <th className="px-2.5 py-2">Reason</th>
+                      <th className="px-2.5 py-2 text-right">Change</th>
+                      <th className="px-2.5 py-2 text-right">Stock (Before → After)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {stockHistory.map((h) => (
+                      <tr key={h._id || `${h.createdAt}-${h.reason}`} className="hover:bg-zinc-50">
+                        <td className="px-2.5 py-2 whitespace-nowrap text-zinc-600">
+                          {h.createdAt ? new Date(h.createdAt).toLocaleString() : h.date}
+                        </td>
+                        <td className="px-2.5 py-2 font-medium text-zinc-800">{h.reason}</td>
+                        <td
+                          className={`px-2.5 py-2 text-right font-bold tabular-nums ${
+                            h.change >= 0 ? "text-emerald-600" : "text-red-600"
+                          }`}
+                        >
+                          {h.change > 0 ? `+${h.change}` : h.change}
+                        </td>
+                        <td className="px-2.5 py-2 text-right tabular-nums text-zinc-700">
+                          {h.previousStock} → <span className="font-bold text-zinc-900">{h.newStock}</span>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+          </div>
         </div>
       </div>
     </div>
