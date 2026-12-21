@@ -27,7 +27,7 @@ import {
 } from "../utils/offlineStore";
 
 const BASE_URL = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
-const REQUEST_TIMEOUT_MS = 10000;
+const REQUEST_TIMEOUT_MS = 25000;
 
 let syncInFlight = null;
 let lastSyncError = null;

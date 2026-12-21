@@ -144,16 +144,51 @@ export default function App() {
       handleSyncNow({ silent: true });
     }
 
+    let reconnectTimer = null;
+    const triggerDelayedSync = () => {
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      reconnectTimer = setTimeout(() => {
+        const status = getSyncStatus();
+        if (status.isOnline && status.pendingCount > 0 && !status.syncing) {
+          handleSyncNow({ silent: true });
+        }
+      }, 700);
+    };
+
     const unsubscribe = subscribeOfflineState((nextStatus) => {
       setSyncStatus(nextStatus);
       const cameOnline = !prevOnlineRef.current && nextStatus.isOnline;
       prevOnlineRef.current = nextStatus.isOnline;
       if (cameOnline && nextStatus.pendingCount > 0 && !nextStatus.syncing) {
-        handleSyncNow({ silent: true });
+        triggerDelayedSync();
       }
     });
 
-    return unsubscribe;
+    const onWindowOnline = () => triggerDelayedSync();
+    const onWindowFocus = () => {
+      const status = getSyncStatus();
+      if (status.isOnline && status.pendingCount > 0 && !status.syncing) {
+        handleSyncNow({ silent: true });
+      }
+    };
+
+    window.addEventListener("online", onWindowOnline);
+    window.addEventListener("focus", onWindowFocus);
+
+    const retryInterval = setInterval(() => {
+      const status = getSyncStatus();
+      if (status.isOnline && status.pendingCount > 0 && !status.syncing) {
+        handleSyncNow({ silent: true });
+      }
+    }, 10000);
+
+    return () => {
+      unsubscribe();
+      window.removeEventListener("online", onWindowOnline);
+      window.removeEventListener("focus", onWindowFocus);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      clearInterval(retryInterval);
+    };
   }, [handleSyncNow]);
 
   function handleTabChange(tab) {

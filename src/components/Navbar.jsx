@@ -66,7 +66,7 @@ export default function Navbar({
 
             {/* Online / Offline + Pending Sync Pill */}
             <div
-              className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-semibold tabular-nums ${
+              className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-1.5 text-xs font-semibold tabular-nums ${
                 !syncStatus.isOnline
                   ? "border-red-200 bg-red-50 text-red-700"
                   : syncStatus.pendingCount > 0
@@ -106,14 +106,14 @@ export default function Navbar({
                 type="button"
                 onClick={onSyncNow}
                 disabled={!syncStatus.isOnline || syncStatus.syncing}
-                className="cursor-pointer rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
+                className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {syncStatus.syncing ? "Syncing..." : "Sync Now"}
+                {syncStatus.syncing ? "Syncing..." : "Sync"}
               </button>
             )}
 
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold tabular-nums text-emerald-800">
-              Today ₹{todaySales.toFixed(0)}
+            <div className="shrink-0 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold tabular-nums text-emerald-800">
+              ₹{todaySales.toFixed(0)}
             </div>
           </div>
         </div>
