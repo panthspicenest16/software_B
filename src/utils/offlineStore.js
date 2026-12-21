@@ -1,13 +1,17 @@
 const KEYS = {
   PRODUCTS: "pos_offline_products_v1",
   EXPENSES: "pos_offline_expenses_v1",
+  SALES: "pos_offline_sales_v1",
   REPORT: "pos_offline_report_v1",
   REPORTS_MAP: "pos_offline_reports_map_v1",
   QUEUE: "pos_offline_queue_v1",
+  FAILED_OPS: "pos_offline_failed_ops_v1",
   ID_MAP: "pos_offline_id_map_v1",
   BILL_SEQ: "pos_offline_bill_seq_v1",
   LAST_SYNC: "pos_offline_last_sync_v1",
 };
+
+const IST_OFFSET_MS = 330 * 60 * 1000;
 
 const round2 = (n) => {
   const num = Number(n || 0);
@@ -17,9 +21,11 @@ const round2 = (n) => {
 
 export function localDateStr(d = new Date()) {
   const date = d instanceof Date ? d : new Date(d);
-  const yyyy = date.getFullYear();
-  const mm = String(date.getMonth() + 1).padStart(2, "0");
-  const dd = String(date.getDate()).padStart(2, "0");
+  if (Number.isNaN(date.getTime())) return localDateStr(new Date());
+  const ist = new Date(date.getTime() + IST_OFFSET_MS);
+  const yyyy = ist.getUTCFullYear();
+  const mm = String(ist.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(ist.getUTCDate()).padStart(2, "0");
   return `${yyyy}-${mm}-${dd}`;
 }
 
@@ -70,6 +76,12 @@ function sortExpenses(list) {
     if (da !== db) return db.localeCompare(da);
     return String(b.createdAt || "").localeCompare(String(a.createdAt || ""));
   });
+}
+
+function sortSales(list) {
+  return [...list].sort((a, b) =>
+    String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
+  );
 }
 
 // --- ID Mapping (temp offline IDs -> server Mongo IDs) ---
@@ -133,6 +145,15 @@ export function setCachedExpenses(expenses) {
   writeJson(KEYS.EXPENSES, sortExpenses(expenses));
 }
 
+export function mergeCachedExpenses(expenses) {
+  if (!Array.isArray(expenses) || expenses.length === 0) return;
+  const byId = new Map(getCachedExpenses().map((e) => [e._id, e]));
+  for (const exp of expenses) {
+    if (exp?._id) byId.set(exp._id, exp);
+  }
+  setCachedExpenses(Array.from(byId.values()).slice(0, 500));
+}
+
 export function upsertCachedExpense(expense) {
   if (!expense?._id) return;
   const list = getCachedExpenses();
@@ -151,18 +172,84 @@ export function removeCachedExpense(id) {
   setCachedExpenses(list);
 }
 
+// --- Rolling Sales Cache ---
+
+export function getCachedSales() {
+  const list = readJson(KEYS.SALES, []);
+  return Array.isArray(list) ? list : [];
+}
+
+export function mergeCachedSales(sales) {
+  if (!Array.isArray(sales) || sales.length === 0) return;
+  const byId = new Map(getCachedSales().map((s) => [s._id, s]));
+  for (const s of sales) {
+    if (s?._id) byId.set(s._id, s);
+  }
+  const merged = sortSales(Array.from(byId.values())).slice(0, 500);
+  writeJson(KEYS.SALES, merged);
+}
+
+export function recordOnlineSale(sale, soldItems = []) {
+  const products = getCachedProducts();
+  if (products.length > 0 && Array.isArray(soldItems) && soldItems.length > 0) {
+    const qtyByPid = new Map();
+    for (const item of soldItems) {
+      const pid = resolveId(item.productId);
+      qtyByPid.set(pid, (qtyByPid.get(pid) || 0) + Number(item.qty || 0));
+    }
+    const nextProducts = products.map((p) => {
+      const sold = qtyByPid.get(p._id) || 0;
+      return sold > 0 ? { ...p, stock: Math.max(0, (p.stock || 0) - sold) } : p;
+    });
+    setCachedProducts(nextProducts);
+  }
+  if (sale?._id) {
+    mergeCachedSales([sale]);
+  }
+}
+
+export function recordOnlineDeleteSale(id) {
+  const resolved = resolveId(id);
+  const sales = getCachedSales();
+  const target =
+    sales.find((s) => s._id === id || s._id === resolved) ||
+    readJson(KEYS.REPORT, null)?.sales?.find((s) => s._id === id || s._id === resolved);
+
+  if (target?.items?.length) {
+    const products = getCachedProducts();
+    const byId = new Map(products.map((p) => [p._id, { ...p }]));
+    for (const item of target.items) {
+      const pid = resolveId(item.productId);
+      const prod = byId.get(pid) || byId.get(item.productId);
+      if (prod) {
+        prod.stock = (prod.stock || 0) + Number(item.qty || 0);
+        byId.set(prod._id, prod);
+      }
+    }
+    setCachedProducts(Array.from(byId.values()));
+  }
+
+  if (sales.length > 0) {
+    writeJson(
+      KEYS.SALES,
+      sales.filter((s) => s._id !== id && s._id !== resolved)
+    );
+  }
+}
+
 // --- Report Cache & Offline Synthesis ---
 
 export function setCachedReport(report) {
   if (!report || typeof report !== "object") return;
   writeJson(KEYS.REPORT, report);
+  if (Array.isArray(report.sales)) mergeCachedSales(report.sales);
+  if (Array.isArray(report.expenses)) mergeCachedExpenses(report.expenses);
   if (report.startDate && report.endDate) {
     const map = readJson(KEYS.REPORTS_MAP, {});
     map[`${report.startDate}:${report.endDate}`] = {
       ...report,
       _cachedAt: new Date().toISOString(),
     };
-    // Keep at most 12 cached date ranges to avoid bloating localStorage
     const keys = Object.keys(map);
     if (keys.length > 12) {
       keys.sort((a, b) =>
@@ -176,17 +263,7 @@ export function setCachedReport(report) {
   }
 }
 
-export function getCachedReport(start, end) {
-  const today = localDateStr();
-  let s = (start || today).trim();
-  let e = (end || s).trim();
-  if (s > e) [s, e] = [e, s];
-
-  const map = readJson(KEYS.REPORTS_MAP, {});
-  const exact = map[`${s}:${e}`];
-  const last = readJson(KEYS.REPORT, null);
-  const base = exact || (last && last.startDate === s && last.endDate === e ? last : null);
-
+function buildReportFromLists(s, e, baseSales, baseExpenses, extraMeta = {}) {
   const queue = getPendingQueue();
   const deletedSaleIds = new Set(
     queue.filter((op) => op.type === "deleteSale").map((op) => resolveId(op.payload?.id))
@@ -195,16 +272,18 @@ export function getCachedReport(start, end) {
     queue.filter((op) => op.type === "deleteExpense").map((op) => resolveId(op.payload?.id))
   );
 
-  // Start from base sales/expenses within [s, e], or empty if no base for this range
-  const baseSales = Array.isArray(base?.sales)
-    ? base.sales.filter((sale) => !deletedSaleIds.has(sale._id))
-    : [];
-  const baseExpenses = Array.isArray(base?.expenses)
-    ? base.expenses.filter((exp) => !deletedExpenseIds.has(exp._id))
-    : [];
+  const filteredBaseSales = baseSales.filter((sale) => {
+    if (deletedSaleIds.has(sale._id)) return false;
+    const day = localDateStr(new Date(sale.createdAt));
+    return day >= s && day <= e;
+  });
 
-  // Merge pending offline sales in [s, e]
-  const seenSaleIds = new Set(baseSales.map((x) => x.clientId || x._id));
+  const filteredBaseExpenses = baseExpenses.filter((exp) => {
+    if (deletedExpenseIds.has(exp._id)) return false;
+    return exp.expenseDate >= s && exp.expenseDate <= e;
+  });
+
+  const seenSaleIds = new Set(filteredBaseSales.map((x) => x.clientId || x._id));
   const pendingSales = [];
   for (const op of queue) {
     if (op.type === "createSale" && op.meta?.sale) {
@@ -217,8 +296,7 @@ export function getCachedReport(start, end) {
     }
   }
 
-  // Merge pending offline expenses in [s, e]
-  const seenExpIds = new Set(baseExpenses.map((x) => x.clientId || x._id));
+  const seenExpIds = new Set(filteredBaseExpenses.map((x) => x.clientId || x._id));
   const pendingExpenses = [];
   for (const op of queue) {
     if (op.type === "createExpense" && op.meta?.expense) {
@@ -234,10 +312,8 @@ export function getCachedReport(start, end) {
     }
   }
 
-  const sales = [...pendingSales, ...baseSales].sort((a, b) =>
-    String(b.createdAt || "").localeCompare(String(a.createdAt || ""))
-  );
-  const expenses = sortExpenses([...pendingExpenses, ...baseExpenses]);
+  const sales = sortSales([...pendingSales, ...filteredBaseSales]);
+  const expenses = sortExpenses([...pendingExpenses, ...filteredBaseExpenses]);
 
   const summary = {
     billCount: sales.length,
@@ -322,12 +398,119 @@ export function getCachedReport(start, end) {
     daily,
     sales,
     expenses,
-    offline: true,
-    hasCachedBase: Boolean(base),
+    ...extraMeta,
   };
 }
 
-// --- Persistent FIFO Sync Queue ---
+export function getCachedReport(start, end) {
+  const today = localDateStr();
+  let s = (start || today).trim();
+  let e = (end || s).trim();
+  if (s > e) [s, e] = [e, s];
+
+  const map = readJson(KEYS.REPORTS_MAP, {});
+  const exact = map[`${s}:${e}`];
+  const last = readJson(KEYS.REPORT, null);
+  const exactBase = exact || (last && last.startDate === s && last.endDate === e ? last : null);
+
+  const baseSales = exactBase?.sales || getCachedSales();
+  const baseExpenses = exactBase?.expenses || getCachedExpenses();
+
+  return buildReportFromLists(s, e, baseSales, baseExpenses, {
+    offline: true,
+    hasCachedBase: Boolean(exactBase || baseSales.length > 0 || baseExpenses.length > 0),
+  });
+}
+
+// Overlay pending offline mutations onto fresh online server data
+export function overlayPendingOnProducts(serverProducts) {
+  const queue = getPendingQueue();
+  if (queue.length === 0) return serverProducts;
+
+  const byId = new Map((serverProducts || []).map((p) => [p._id, { ...p }]));
+  for (const op of queue) {
+    if (op.type === "createProduct" && op.meta?.tempId) {
+      const p = op.payload;
+      byId.set(op.meta.tempId, {
+        _id: op.meta.tempId,
+        ...p,
+        offline: true,
+        pendingSync: true,
+      });
+    } else if (op.type === "updateProduct") {
+      const pid = resolveId(op.payload?.id);
+      const existing = byId.get(pid);
+      if (existing) {
+        byId.set(pid, { ...existing, ...op.payload.body, pendingSync: true });
+      }
+    } else if (op.type === "adjustStock") {
+      const pid = resolveId(op.payload?.id);
+      const existing = byId.get(pid);
+      if (existing) {
+        byId.set(pid, {
+          ...existing,
+          stock: Math.max(0, (existing.stock || 0) + Number(op.payload.delta || 0)),
+          pendingSync: true,
+        });
+      }
+    } else if (op.type === "deleteProduct") {
+      byId.delete(resolveId(op.payload?.id));
+    } else if (op.type === "createSale") {
+      for (const item of op.payload?.items || []) {
+        const pid = resolveId(item.productId);
+        const existing = byId.get(pid);
+        if (existing) {
+          byId.set(pid, {
+            ...existing,
+            stock: Math.max(0, (existing.stock || 0) - Number(item.qty || 0)),
+          });
+        }
+      }
+    }
+  }
+  return sortProducts(Array.from(byId.values()));
+}
+
+export function overlayPendingOnExpenses(serverExpenses, start, end) {
+  const queue = getPendingQueue();
+  if (queue.length === 0) return serverExpenses;
+
+  const deletedIds = new Set(
+    queue.filter((op) => op.type === "deleteExpense").map((op) => resolveId(op.payload?.id))
+  );
+  const base = (serverExpenses || []).filter((e) => !deletedIds.has(e._id));
+  const seen = new Set(base.map((e) => e.clientId || e._id));
+
+  let s = start ? start.trim() : null;
+  let e = end ? end.trim() : s;
+  if (s && e && s > e) [s, e] = [e, s];
+
+  const pending = [];
+  for (const op of queue) {
+    if (op.type === "createExpense" && op.meta?.expense) {
+      const exp = op.meta.expense;
+      if (seen.has(exp.clientId || exp._id)) continue;
+      if (s && e && (exp.expenseDate < s || exp.expenseDate > e)) continue;
+      pending.push(exp);
+      seen.add(exp.clientId || exp._id);
+    }
+  }
+
+  return sortExpenses([...pending, ...base]);
+}
+
+export function overlayPendingOnReport(serverReport) {
+  if (!serverReport || getPendingCount() === 0) return serverReport;
+  return buildReportFromLists(
+    serverReport.startDate,
+    serverReport.endDate,
+    serverReport.sales || [],
+    serverReport.expenses || [],
+    { offline: false }
+  );
+}
+
+// --- Persistent FIFO Sync Queue & Failed Ops ---
 
 export function getPendingQueue() {
   const q = readJson(KEYS.QUEUE, []);
@@ -341,6 +524,37 @@ export function getPendingCount() {
 function saveQueue(queue) {
   writeJson(KEYS.QUEUE, queue);
   emitChange();
+}
+
+export function getFailedOps() {
+  const list = readJson(KEYS.FAILED_OPS, []);
+  return Array.isArray(list) ? list : [];
+}
+
+function saveFailedOps(list) {
+  writeJson(KEYS.FAILED_OPS, list);
+  emitChange();
+}
+
+export function requeueFailedOps() {
+  const failed = getFailedOps();
+  if (failed.length === 0) return 0;
+  const queue = getPendingQueue();
+  const reset = failed.map((op) => ({
+    ...op,
+    attempts: 0,
+    lastError: null,
+  }));
+  saveQueue([...queue, ...reset]);
+  saveFailedOps([]);
+  return reset.length;
+}
+
+export function discardFailedOp(id) {
+  const failed = getFailedOps();
+  const next = failed.filter((op) => op.id !== id);
+  saveFailedOps(next);
+  return next.length !== failed.length;
 }
 
 export function enqueueOperation(op) {
@@ -399,7 +613,6 @@ export function queueOfflineSale(body) {
   let totalCost = 0;
   let mrpDiscountTotal = 0;
 
-  // Validate stock first before mutating any cached product
   for (const [pid, qty] of qtyMap.entries()) {
     const prod = byId.get(pid) || byId.get(resolveId(pid));
     if (!prod) {
@@ -410,7 +623,6 @@ export function queueOfflineSale(body) {
     }
   }
 
-  // Deduct stock locally and build resolved line items
   for (const [pid, qty] of qtyMap.entries()) {
     const prod = byId.get(pid) || byId.get(resolveId(pid));
     prod.stock = Math.max(0, (prod.stock || 0) - qty);
@@ -441,7 +653,7 @@ export function queueOfflineSale(body) {
 
   const dType = discountType === "percent" ? "percent" : "flat";
   let dVal = Math.max(0, Number(discountValue || 0));
-  if (Number.isNaN(dVal)) dVal = 0;
+  if (!Number.isFinite(dVal)) dVal = 0;
 
   let discountAmount = 0;
   if (dType === "percent") {
@@ -618,10 +830,21 @@ export function queueOfflineAdjustStock(id, delta) {
 
 export function queueOfflineDeleteProduct(id) {
   const resolved = resolveId(id);
+  const queue = getPendingQueue();
+
+  const referencedInPendingSale = queue.some(
+    (op) =>
+      op.type === "createSale" &&
+      (op.payload?.items || []).some(
+        (item) => item.productId === id || resolveId(item.productId) === resolved
+      )
+  );
+  if (referencedInPendingSale) {
+    throw new Error("Cannot delete product while offline sales for it are pending sync");
+  }
+
   removeCachedProduct(id);
 
-  // If this product was created offline and not yet synced, cancel its pending ops
-  const queue = getPendingQueue();
   const hasUnsyncedCreate = queue.some(
     (op) => op.type === "createProduct" && op.meta?.tempId === id
   );
@@ -693,6 +916,7 @@ export function queueOfflineCreateExpense(body) {
       note: expense.note,
       expenseDate: expense.expenseDate,
       clientId,
+      createdAt,
     },
     meta: { tempId, expense },
     createdAt,
@@ -730,7 +954,6 @@ export function queueOfflineDeleteSale(id) {
   );
 
   if (pendingCreate) {
-    // Restore local stock for the unsynced offline sale and drop it from queue
     const items = pendingCreate.meta?.sale?.items || pendingCreate.payload?.items || [];
     const products = getCachedProducts();
     const byId = new Map(products.map((p) => [p._id, { ...p }]));
@@ -747,22 +970,7 @@ export function queueOfflineDeleteSale(id) {
     return { ok: true, offline: true };
   }
 
-  // Restore local stock if sale exists in cached report
-  const cachedReport = readJson(KEYS.REPORT, null);
-  const targetSale = cachedReport?.sales?.find((s) => s._id === id || s._id === resolved);
-  if (targetSale?.items?.length) {
-    const products = getCachedProducts();
-    const byId = new Map(products.map((p) => [p._id, { ...p }]));
-    for (const item of targetSale.items) {
-      const pid = resolveId(item.productId);
-      const prod = byId.get(pid) || byId.get(item.productId);
-      if (prod) {
-        prod.stock = (prod.stock || 0) + Number(item.qty || 0);
-        byId.set(prod._id, prod);
-      }
-    }
-    setCachedProducts(Array.from(byId.values()));
-  }
+  recordOnlineDeleteSale(id);
 
   enqueueOperation({
     type: "deleteSale",
@@ -782,7 +990,11 @@ function isDuplicateOrAlreadyDone(op, err) {
     return true;
   }
   if (
-    (op.type === "deleteProduct" || op.type === "deleteExpense" || op.type === "deleteSale") &&
+    (op.type === "deleteProduct" ||
+      op.type === "deleteExpense" ||
+      op.type === "deleteSale" ||
+      op.type === "updateProduct" ||
+      op.type === "adjustStock") &&
     status === 404
   ) {
     return true;
@@ -806,22 +1018,18 @@ export async function replaySyncQueue({ executeOp, isNetworkError, isOnline }) {
   let failed = 0;
   let lastError = null;
 
-  // Snapshot IDs to process in strict FIFO order without losing newly appended ops
   const initialQueue = getPendingQueue();
   for (const opSnapshot of initialQueue) {
     const currentQueue = getPendingQueue();
     const idx = currentQueue.findIndex((q) => q.id === opSnapshot.id);
-    if (idx === -1) continue; // already removed
+    if (idx === -1) continue;
 
     const op = currentQueue[idx];
-
-    // Resolve any tempIds in payload before sending
     const resolvedPayload = resolveOpPayload(op);
 
     try {
       const res = await executeOp(op.type, resolvedPayload);
 
-      // Map tempId -> real server _id if applicable
       if (op.type === "createProduct" && op.meta?.tempId && res?.product?._id) {
         setMappedId(op.meta.tempId, res.product._id);
       } else if (op.type === "createExpense" && op.meta?.tempId && res?.expense?._id) {
@@ -830,7 +1038,6 @@ export async function replaySyncQueue({ executeOp, isNetworkError, isOnline }) {
         setMappedId(op.meta.tempId, res.sale._id);
       }
 
-      // Remove completed op immediately so partial progress is persisted
       const afterQueue = getPendingQueue().filter((q) => q.id !== op.id);
       saveQueue(afterQueue);
       synced += 1;
@@ -842,30 +1049,38 @@ export async function replaySyncQueue({ executeOp, isNetworkError, isOnline }) {
         continue;
       }
 
-      // Record attempt & error without deleting unsynced data
-      const updatedQueue = getPendingQueue().map((q) =>
-        q.id === op.id
-          ? { ...q, attempts: (q.attempts || 0) + 1, lastError: err?.message || "Sync failed" }
-          : q
-      );
-      saveQueue(updatedQueue);
-
-      failed += 1;
-      lastError = err?.message || "Sync failed";
-
       if (typeof isNetworkError === "function" && isNetworkError(err)) {
+        const updatedQueue = getPendingQueue().map((q) =>
+          q.id === op.id
+            ? { ...q, attempts: (q.attempts || 0) + 1, lastError: err?.message || "Network error" }
+            : q
+        );
+        saveQueue(updatedQueue);
         return {
           synced,
           skipped,
-          failed,
+          failed: failed + 1,
           remaining: getPendingCount(),
           offline: true,
-          error: lastError,
+          error: err?.message || "Network error",
         };
       }
 
-      // Stop FIFO on non-network error to preserve dependent operation order
-      break;
+      // Non-network 4xx error: move to failedOps so it never jams the FIFO queue forever
+      const afterQueue = getPendingQueue().filter((q) => q.id !== op.id);
+      saveQueue(afterQueue);
+
+      const failedList = getFailedOps();
+      failedList.push({
+        ...op,
+        attempts: (op.attempts || 0) + 1,
+        lastError: err?.message || "Sync failed",
+        failedAt: new Date().toISOString(),
+      });
+      saveFailedOps(failedList);
+
+      failed += 1;
+      lastError = err?.message || "Sync failed";
     }
   }
 
@@ -879,6 +1094,7 @@ export async function replaySyncQueue({ executeOp, isNetworkError, isOnline }) {
     skipped,
     failed,
     remaining: getPendingCount(),
+    failedCount: getFailedOps().length,
     offline: false,
     error: lastError,
   };

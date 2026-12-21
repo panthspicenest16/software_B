@@ -16,7 +16,7 @@ export default function Navbar({
   onToggleSearch,
   searchQuery,
   onSearchChange,
-  syncStatus = { isOnline: true, pendingCount: 0, syncing: false },
+  syncStatus = { isOnline: true, pendingCount: 0, failedCount: 0, syncing: false },
   onSyncNow,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -99,16 +99,25 @@ export default function Navbar({
                   {syncStatus.pendingCount} pending
                 </span>
               )}
+              {syncStatus.failedCount > 0 && (
+                <span className="text-red-600">
+                  · {syncStatus.failedCount} failed
+                </span>
+              )}
             </div>
 
-            {(syncStatus.pendingCount > 0 || syncStatus.syncing) && onSyncNow && (
+            {(syncStatus.pendingCount > 0 || syncStatus.failedCount > 0 || syncStatus.syncing) && onSyncNow && (
               <button
                 type="button"
                 onClick={onSyncNow}
                 disabled={!syncStatus.isOnline || syncStatus.syncing}
                 className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
               >
-                {syncStatus.syncing ? "Syncing..." : "Sync"}
+                {syncStatus.syncing
+                  ? "Syncing..."
+                  : syncStatus.pendingCount === 0 && syncStatus.failedCount > 0
+                  ? "Retry"
+                  : "Sync"}
               </button>
             )}
 

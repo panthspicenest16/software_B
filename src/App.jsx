@@ -1,10 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   api,
+  discardFailedOp,
+  getFailedOps,
   getSyncStatus,
+  resolveId,
+  retryFailedOps,
   subscribeOfflineState,
   syncPendingQueue,
 } from "./api/client";
+
+function istDateStr(d = new Date()) {
+  const ist = new Date(d.getTime() + 330 * 60 * 1000);
+  return ist.toISOString().slice(0, 10);
+}
 import Navbar from "./components/Navbar";
 import ReceiptModal from "./components/ReceiptModal";
 import BillingPage from "./pages/BillingPage";
@@ -56,14 +65,15 @@ export default function App() {
       const data = await api.getProducts();
       const nextProducts = data.products || [];
       setProducts(nextProducts);
-      // Keep cart quantities in sync with current stock
+      // Keep cart quantities in sync with current stock and resolve offline temp IDs
       const stockById = new Map(nextProducts.map((p) => [p._id, p.stock]));
       setCart((prev) => {
         const next = {};
         for (const [id, qty] of Object.entries(prev)) {
-          const avail = stockById.get(id) ?? 0;
+          const resolvedId = resolveId(id);
+          const avail = stockById.get(resolvedId) ?? 0;
           if (avail > 0 && qty > 0) {
-            next[id] = Math.min(qty, avail);
+            next[resolvedId] = Math.min((next[resolvedId] || 0) + qty, avail);
           }
         }
         return next;
@@ -104,7 +114,11 @@ export default function App() {
   }, []);
 
   const handleSyncNow = useCallback(async ({ silent = false } = {}) => {
-    const result = await syncPendingQueue();
+    const statusBefore = getSyncStatus();
+    const result =
+      !silent && statusBefore.failedCount > 0 && statusBefore.pendingCount === 0
+        ? await retryFailedOps()
+        : await syncPendingQueue();
     if (result.offline) {
       if (!silent) showToast("Still offline — changes saved locally", true);
       return result;
@@ -140,8 +154,14 @@ export default function App() {
     refreshTodaySummary();
 
     const initial = getSyncStatus();
-    if (initial.isOnline && initial.pendingCount > 0) {
-      handleSyncNow({ silent: true });
+    if (initial.isOnline) {
+      if (initial.pendingCount > 0) {
+        handleSyncNow({ silent: true });
+      }
+      // Warm 30-day report cache silently so Reports presets work offline
+      const now = new Date();
+      const thirtyDaysAgo = new Date(now.getTime() - 29 * 86400000);
+      api.getReport(istDateStr(thirtyDaysAgo), istDateStr(now)).catch(() => {});
     }
 
     let reconnectTimer = null;
@@ -354,6 +374,41 @@ export default function App() {
         syncStatus={syncStatus}
         onSyncNow={() => handleSyncNow({ silent: false })}
       />
+
+      {syncStatus.failedCount > 0 && (() => {
+        const failedOps = getFailedOps();
+        const firstErr = failedOps[0]?.lastError || "Sync error";
+        return (
+          <div className="no-print shrink-0 border-b border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 sm:px-5">
+            <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+              <span className="font-medium">
+                <strong>{syncStatus.failedCount}</strong> offline change(s) failed to sync: {firstErr}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!syncStatus.isOnline || syncStatus.syncing}
+                  onClick={() => handleSyncNow({ silent: false })}
+                  className="cursor-pointer rounded-md bg-red-700 px-2.5 py-1 font-semibold text-white hover:bg-red-800 disabled:opacity-45"
+                >
+                  Retry
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    for (const op of failedOps) discardFailedOp(op.id);
+                    setSyncStatus(getSyncStatus());
+                    showToast("Discarded failed sync item(s)");
+                  }}
+                  className="cursor-pointer rounded-md border border-red-300 bg-white px-2.5 py-1 font-semibold text-red-700 hover:bg-red-100"
+                >
+                  Discard
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       <main className="no-print flex-1 min-h-0 overflow-hidden">
         {activeTab === "billing" && (

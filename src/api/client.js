@@ -1,12 +1,17 @@
 import {
+  discardFailedOp as storeDiscardFailedOp,
   generateClientId,
   getCachedExpenses,
   getCachedProducts,
   getCachedReport,
+  getFailedOps,
   getLastSyncAt,
   getPendingCount,
   getPendingQueue,
   localDateStr,
+  overlayPendingOnExpenses,
+  overlayPendingOnProducts,
+  overlayPendingOnReport,
   queueOfflineAdjustStock,
   queueOfflineCreateExpense,
   queueOfflineCreateProduct,
@@ -15,9 +20,12 @@ import {
   queueOfflineDeleteSale,
   queueOfflineSale,
   queueOfflineUpdateProduct,
+  recordOnlineDeleteSale,
+  recordOnlineSale,
   removeCachedExpense,
   removeCachedProduct,
   replaySyncQueue,
+  requeueFailedOps,
   resolveId,
   setCachedExpenses,
   setCachedProducts,
@@ -26,8 +34,12 @@ import {
   upsertCachedProduct,
 } from "../utils/offlineStore";
 
-const BASE_URL = (import.meta.env.VITE_API_URL || "").replace(/\/$/, "");
-const REQUEST_TIMEOUT_MS = 25000;
+const PROD_FALLBACK_URL = "https://software-f.onrender.com";
+const BASE_URL = (
+  import.meta.env.VITE_API_URL ||
+  (import.meta.env.PROD ? PROD_FALLBACK_URL : "")
+).replace(/\/$/, "");
+const REQUEST_TIMEOUT_MS = 10000;
 
 let syncInFlight = null;
 let lastSyncError = null;
@@ -115,6 +127,14 @@ async function executeQueuedOp(type, payload) {
   }
 }
 
+function getRolling30DayRange() {
+  const now = new Date();
+  const end = localDateStr(now);
+  const startDate = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+  const start = localDateStr(startDate);
+  return { start, end };
+}
+
 export async function syncPendingQueue() {
   if (syncInFlight) return syncInFlight;
 
@@ -128,12 +148,14 @@ export async function syncPendingQueue() {
       });
       lastSyncError = result.error || null;
 
-      // Refresh local caches once queue is completely drained
       if (result.remaining === 0 && isOnline()) {
+        const { start, end } = getRolling30DayRange();
         await Promise.allSettled([
           rawRequest("/api/products").then((d) => setCachedProducts(d.products || [])),
           rawRequest("/api/expenses").then((d) => setCachedExpenses(d.expenses || [])),
-          rawRequest("/api/sales/report").then((d) => setCachedReport(d)),
+          rawRequest(`/api/sales/report?start=${start}&end=${end}`).then((d) =>
+            setCachedReport(d)
+          ),
         ]);
       }
 
@@ -147,10 +169,32 @@ export async function syncPendingQueue() {
   return syncInFlight;
 }
 
+export async function retryFailedOps() {
+  const count = requeueFailedOps();
+  emitSyncStatus();
+  if (count === 0) {
+    return {
+      synced: 0,
+      skipped: 0,
+      failed: 0,
+      remaining: getPendingCount(),
+      failedCount: 0,
+    };
+  }
+  return syncPendingQueue();
+}
+
+export function discardFailedOp(id) {
+  const removed = storeDiscardFailedOp(id);
+  emitSyncStatus();
+  return removed;
+}
+
 export function getSyncStatus() {
   return {
     isOnline: isOnline(),
     pendingCount: getPendingCount(),
+    failedCount: getFailedOps().length,
     syncing: Boolean(syncInFlight),
     lastSyncAt: getLastSyncAt(),
     lastError: lastSyncError,
@@ -180,17 +224,23 @@ export function subscribeOfflineState(listener) {
   };
 }
 
-export { getPendingCount, getPendingQueue };
+export { getFailedOps, getPendingCount, getPendingQueue, resolveId };
 
 export const api = {
   async getProducts() {
-    if (!isOnline() || getPendingCount() > 0) {
-      return { products: getCachedProducts(), offline: !isOnline() };
+    if (!isOnline()) {
+      return { products: getCachedProducts(), offline: true };
     }
     try {
       const data = await rawRequest("/api/products");
-      setCachedProducts(data.products || []);
-      return data;
+      const serverProducts = data.products || [];
+      if (getPendingCount() === 0) {
+        setCachedProducts(serverProducts);
+        return data;
+      }
+      const merged = overlayPendingOnProducts(serverProducts);
+      setCachedProducts(merged);
+      return { ...data, products: merged };
     } catch (err) {
       if (isNetworkError(err)) {
         return { products: getCachedProducts(), offline: true };
@@ -297,6 +347,9 @@ export const api = {
         method: "POST",
         body: JSON.stringify({ ...enriched, items: resolvedItems }),
       });
+      if (data?.sale) {
+        recordOnlineSale(data.sale, resolvedItems);
+      }
       return data;
     } catch (err) {
       if (isNetworkError(err)) {
@@ -307,7 +360,7 @@ export const api = {
   },
 
   async getReport(start, end) {
-    if (!isOnline() || getPendingCount() > 0) {
+    if (!isOnline()) {
       return getCachedReport(start, end);
     }
     const params = new URLSearchParams();
@@ -317,7 +370,10 @@ export const api = {
     try {
       const data = await rawRequest(`/api/sales/report${qs ? `?${qs}` : ""}`);
       setCachedReport(data);
-      return data;
+      if (getPendingCount() === 0) {
+        return data;
+      }
+      return overlayPendingOnReport(data);
     } catch (err) {
       if (isNetworkError(err)) {
         return getCachedReport(start, end);
@@ -332,7 +388,9 @@ export const api = {
       return queueOfflineDeleteSale(id);
     }
     try {
-      return await rawRequest(`/api/sales/${resolved}`, { method: "DELETE" });
+      const data = await rawRequest(`/api/sales/${resolved}`, { method: "DELETE" });
+      recordOnlineDeleteSale(resolved);
+      return data;
     } catch (err) {
       if (isNetworkError(err)) {
         return queueOfflineDeleteSale(id);
@@ -342,8 +400,8 @@ export const api = {
   },
 
   async getExpenses(start, end) {
-    if (!isOnline() || getPendingCount() > 0) {
-      return { expenses: filterCachedExpenses(start, end), offline: !isOnline() };
+    if (!isOnline()) {
+      return { expenses: filterCachedExpenses(start, end), offline: true };
     }
     const params = new URLSearchParams();
     if (start) params.set("start", start);
@@ -351,10 +409,16 @@ export const api = {
     const qs = params.toString();
     try {
       const data = await rawRequest(`/api/expenses${qs ? `?${qs}` : ""}`);
-      if (!start && !end) {
-        setCachedExpenses(data.expenses || []);
+      const serverExpenses = data.expenses || [];
+      if (!start && !end && getPendingCount() === 0) {
+        setCachedExpenses(serverExpenses);
+        return data;
       }
-      return data;
+      const merged = overlayPendingOnExpenses(serverExpenses, start, end);
+      if (!start && !end) {
+        setCachedExpenses(merged);
+      }
+      return { ...data, expenses: merged };
     } catch (err) {
       if (isNetworkError(err)) {
         return { expenses: filterCachedExpenses(start, end), offline: true };
@@ -368,6 +432,7 @@ export const api = {
       ...body,
       clientId: body?.clientId || generateClientId(),
       expenseDate: body?.expenseDate || localDateStr(),
+      createdAt: body?.createdAt || new Date().toISOString(),
     };
     if (!isOnline()) {
       return queueOfflineCreateExpense(enriched);
