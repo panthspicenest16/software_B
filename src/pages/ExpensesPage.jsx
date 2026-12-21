@@ -1,6 +1,47 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ChevronIcon, SearchIcon } from "../components/Icons";
 
-const CATEGORY_PRESETS = ["Rent", "Electricity", "Staff", "Transport", "Tea/Snacks", "Misc"];
+const CUSTOM_TYPES_STORAGE_KEY = "pos_custom_expense_types_v1";
+
+const DEFAULT_EXPENSE_TYPES = [
+  { label: "Stall Booking & Rental Charges" },
+  { label: "Branding & Banner Printing Expenses" },
+  { label: "Visiting Card Printing Expenses" },
+  { label: "Promotional Material Printing Expenses", hint: "Flyers, pamphlets, brochures" },
+  { label: "Product Sampling Expenses" },
+  { label: "Product Tasting & Demonstration Expenses" },
+  { label: "Stationery & Office Supplies" },
+  { label: "Cutlery & Serving Accessories" },
+  { label: "Food & Refreshment Expenses" },
+  { label: "Local Conveyance Expenses" },
+  { label: "Travel & Ticketing Expenses" },
+  { label: "Transportation & Logistics Expenses" },
+  { label: "Accommodation & Hotel Expenses" },
+  { label: "Marketing & Promotional Expenses" },
+  { label: "Stall Fabrication & Decoration Expenses" },
+  { label: "Electricity & Utility Charges" },
+  { label: "Labour & Manpower Expenses" },
+  { label: "Miscellaneous Exhibition Expenses" },
+];
+
+function loadCustomExpenseTypes() {
+  try {
+    const raw = localStorage.getItem(CUSTOM_TYPES_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x) => typeof x === "string" && x.trim()) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveCustomExpenseTypes(list) {
+  try {
+    localStorage.setItem(CUSTOM_TYPES_STORAGE_KEY, JSON.stringify(list));
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const round2 = (n) => {
   if (!Number.isFinite(n) || n === 0) return 0;
@@ -24,6 +65,71 @@ export default function ExpensesPage({ expenses, onCreateExpense, onDeleteExpens
   const [expenseDate, setExpenseDate] = useState(today);
   const [note, setNote] = useState("");
   const [saving, setSaving] = useState(false);
+  const [customTypes, setCustomTypes] = useState(() => loadCustomExpenseTypes());
+  const [dropdownOpen, setDropdownOpen] = useState(false);
+  const [typeSearch, setTypeSearch] = useState("");
+  const [typeError, setTypeError] = useState("");
+  const dropdownRef = useRef(null);
+  const searchInputRef = useRef(null);
+
+  const allExpenseTypes = useMemo(() => {
+    const seen = new Set(DEFAULT_EXPENSE_TYPES.map((t) => t.label.toLowerCase()));
+    const extras = [];
+    for (const label of customTypes) {
+      const trimmed = label.trim();
+      if (trimmed && !seen.has(trimmed.toLowerCase())) {
+        seen.add(trimmed.toLowerCase());
+        extras.push({ label: trimmed, custom: true });
+      }
+    }
+    return [...DEFAULT_EXPENSE_TYPES, ...extras];
+  }, [customTypes]);
+
+  const filteredTypes = useMemo(() => {
+    const q = typeSearch.trim().toLowerCase();
+    if (!q) return allExpenseTypes;
+    return allExpenseTypes.filter(
+      (t) => t.label.toLowerCase().includes(q) || (t.hint && t.hint.toLowerCase().includes(q))
+    );
+  }, [allExpenseTypes, typeSearch]);
+
+  const trimmedQuery = typeSearch.trim();
+  const hasExactMatch = useMemo(
+    () =>
+      trimmedQuery.length > 0 &&
+      allExpenseTypes.some((t) => t.label.toLowerCase() === trimmedQuery.toLowerCase()),
+    [allExpenseTypes, trimmedQuery]
+  );
+
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    searchInputRef.current?.focus();
+    function handleOutsideClick(e) {
+      if (dropdownRef.current && !dropdownRef.current.contains(e.target)) {
+        setDropdownOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handleOutsideClick);
+    return () => document.removeEventListener("mousedown", handleOutsideClick);
+  }, [dropdownOpen]);
+
+  function selectExpenseType(label) {
+    setTitle(label);
+    setCategory(label);
+    setTypeError("");
+    setTypeSearch("");
+    setDropdownOpen(false);
+  }
+
+  function handleAddCustomType() {
+    if (!trimmedQuery) return;
+    if (!hasExactMatch) {
+      const next = [...customTypes, trimmedQuery];
+      setCustomTypes(next);
+      saveCustomExpenseTypes(next);
+    }
+    selectExpenseType(trimmedQuery);
+  }
 
   const stats = useMemo(() => {
     let todayTotal = 0;
@@ -42,13 +148,18 @@ export default function ExpensesPage({ expenses, onCreateExpense, onDeleteExpens
 
   async function handleSubmit(e) {
     e.preventDefault();
+    if (!title.trim()) {
+      setTypeError("Please select or add an expense type");
+      setDropdownOpen(true);
+      return;
+    }
     const parsedAmount = Number(amount);
     if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) return;
     setSaving(true);
     try {
       await onCreateExpense({
-        title,
-        category,
+        title: title.trim(),
+        category: category || title.trim(),
         amount: parsedAmount,
         paymentMode,
         expenseDate,
@@ -58,6 +169,7 @@ export default function ExpensesPage({ expenses, onCreateExpense, onDeleteExpens
       setAmount("");
       setNote("");
       setCategory("General");
+      setTypeError("");
       setExpenseDate(formatDate());
     } finally {
       setSaving(false);
@@ -98,37 +210,122 @@ export default function ExpensesPage({ expenses, onCreateExpense, onDeleteExpens
             </p>
 
             <form onSubmit={handleSubmit} className="mt-4 space-y-3.5">
-              <div>
+              <div ref={dropdownRef} className="relative">
                 <label className="mb-1 block text-xs font-semibold text-zinc-700">
-                  Expense Title *
+                  Expense Type *
                 </label>
-                <input
-                  type="text"
-                  required
-                  value={title}
-                  onChange={(e) => setTitle(e.target.value)}
-                  placeholder="e.g. Shop Rent, Light Bill, Tea"
-                  className="w-full rounded-lg border border-zinc-300 px-3 py-2 text-sm focus:border-zinc-900 focus:outline-none"
-                />
-                <div className="mt-2 flex flex-wrap gap-1.5">
-                  {CATEGORY_PRESETS.map((preset) => (
-                    <button
-                      key={preset}
-                      type="button"
-                      onClick={() => {
-                        setCategory(preset);
-                        if (!title.trim()) setTitle(preset);
-                      }}
-                      className={`cursor-pointer rounded-md border px-2 py-0.5 text-xs font-medium transition active:scale-95 ${
-                        category === preset
-                          ? "border-zinc-900 bg-zinc-900 text-white"
-                          : "border-zinc-200 bg-zinc-50 text-zinc-600 hover:bg-zinc-100"
-                      }`}
-                    >
-                      {preset}
-                    </button>
-                  ))}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setDropdownOpen((v) => !v)}
+                  className={`flex w-full cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-sm transition focus:outline-none ${
+                    dropdownOpen
+                      ? "border-zinc-900 bg-white ring-1 ring-zinc-900"
+                      : typeError
+                      ? "border-red-500 bg-white"
+                      : "border-zinc-300 bg-white hover:border-zinc-400"
+                  }`}
+                >
+                  <span className={title ? "truncate font-medium text-zinc-900" : "text-zinc-400"}>
+                    {title || "Select expense type..."}
+                  </span>
+                  <ChevronIcon up={dropdownOpen} className="h-4 w-4 shrink-0 text-zinc-500" />
+                </button>
+                {typeError && <p className="mt-1 text-xs text-red-600">{typeError}</p>}
+
+                {dropdownOpen && (
+                  <div className="absolute right-0 left-0 z-30 mt-1.5 overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-lg">
+                    <div className="border-b border-zinc-100 bg-zinc-50 p-2">
+                      <div className="relative">
+                        <SearchIcon className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" />
+                        <input
+                          ref={searchInputRef}
+                          type="text"
+                          value={typeSearch}
+                          onChange={(e) => setTypeSearch(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              if (trimmedQuery && !hasExactMatch && filteredTypes.length === 0) {
+                                handleAddCustomType();
+                              } else if (filteredTypes.length === 1) {
+                                selectExpenseType(filteredTypes[0].label);
+                              }
+                            } else if (e.key === "Escape") {
+                              setDropdownOpen(false);
+                            }
+                          }}
+                          placeholder="Search or type new expense..."
+                          className="w-full rounded-lg border border-zinc-200 bg-white py-1.5 pr-2.5 pl-8 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none"
+                        />
+                      </div>
+                    </div>
+
+                    <div className="max-h-60 overflow-y-auto py-1">
+                      {trimmedQuery && !hasExactMatch && (
+                        <button
+                          type="button"
+                          onClick={handleAddCustomType}
+                          className="flex w-full cursor-pointer items-center gap-2 border-b border-zinc-100 bg-emerald-50/70 px-3 py-2 text-left text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+                        >
+                          <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded bg-emerald-600 text-xs font-bold text-white">
+                            +
+                          </span>
+                          <span className="truncate">Add &quot;{trimmedQuery}&quot;</span>
+                        </button>
+                      )}
+
+                      {filteredTypes.length === 0 && !trimmedQuery ? (
+                        <p className="px-3 py-4 text-center text-xs text-zinc-400">
+                          No expense types found.
+                        </p>
+                      ) : filteredTypes.length === 0 ? (
+                        <p className="px-3 py-3 text-center text-xs text-zinc-400">
+                          No matching type — click + above to add it.
+                        </p>
+                      ) : (
+                        filteredTypes.map((item) => {
+                          const selected = title.toLowerCase() === item.label.toLowerCase();
+                          return (
+                            <button
+                              key={item.label}
+                              type="button"
+                              onClick={() => selectExpenseType(item.label)}
+                              className={`flex w-full cursor-pointer flex-col px-3 py-2 text-left text-xs transition ${
+                                selected
+                                  ? "bg-zinc-900 text-white"
+                                  : "text-zinc-800 hover:bg-zinc-100"
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="font-medium">{item.label}</span>
+                                {item.custom && (
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                                      selected
+                                        ? "bg-zinc-700 text-zinc-200"
+                                        : "bg-zinc-100 text-zinc-500"
+                                    }`}
+                                  >
+                                    Custom
+                                  </span>
+                                )}
+                              </div>
+                              {item.hint && (
+                                <span
+                                  className={`mt-0.5 text-[11px] ${
+                                    selected ? "text-zinc-300" : "text-zinc-500"
+                                  }`}
+                                >
+                                  {item.hint}
+                                </span>
+                              )}
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-2 gap-3">
