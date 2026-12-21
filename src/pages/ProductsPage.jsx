@@ -1,5 +1,11 @@
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { compressImage } from "../utils/image";
+
+const round2 = (n) => {
+  if (!Number.isFinite(n) || n === 0) return 0;
+  const sign = n < 0 ? -1 : 1;
+  return (sign * Math.round(Math.abs(n) * 100 + 1e-9)) / 100;
+};
 
 const UNIT_PRESETS = ["250 gm", "500 gm", "1 kg", "1 pcs", "1 ltr", "1 pkt"];
 
@@ -29,6 +35,13 @@ export default function ProductsPage({
   const fileInputRef = useRef(null);
   const scrollContainerRef = useRef(null);
 
+  useEffect(() => {
+    if (form.id && !products.some((p) => p._id === form.id)) {
+      setForm(EMPTY_FORM);
+      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+  }, [products, form.id]);
+
   const inventoryStats = useMemo(() => {
     let stockCostValue = 0;
     let lowStockCount = 0;
@@ -40,7 +53,7 @@ export default function ProductsPage({
     }
     return {
       total: products.length,
-      stockCostValue: Math.round(stockCostValue * 100) / 100,
+      stockCostValue: round2(stockCostValue),
       lowStockCount,
       outOfStockCount,
     };
@@ -56,11 +69,12 @@ export default function ProductsPage({
     });
   }, [products, searchQuery, stockFilter]);
 
-  const sellNum = Number(form.sellPrice) || 0;
-  const costNum = Number(form.costPrice) || 0;
-  const mrpNum = form.mrp !== "" ? Number(form.mrp) || 0 : sellNum;
-  const previewMargin = Math.round((sellNum - costNum) * 100) / 100;
-  const previewMrpDiscount = Math.round(Math.max(0, mrpNum - sellNum) * 100) / 100;
+  const sellNum = Number.isFinite(Number(form.sellPrice)) ? Number(form.sellPrice) : 0;
+  const costNum = Number.isFinite(Number(form.costPrice)) ? Number(form.costPrice) : 0;
+  const mrpNum =
+    form.mrp !== "" && Number.isFinite(Number(form.mrp)) ? Number(form.mrp) : sellNum;
+  const previewMargin = round2(sellNum - costNum);
+  const previewMrpDiscount = round2(Math.max(0, mrpNum - sellNum));
 
   async function handlePhotoChange(e) {
     const file = e.target.files?.[0];
@@ -76,15 +90,32 @@ export default function ProductsPage({
 
   async function handleSubmit(e) {
     e.preventDefault();
+    const costPrice = Number(form.costPrice || 0);
+    const sellPrice = Number(form.sellPrice);
+    const mrp = form.mrp !== "" ? Number(form.mrp) : sellPrice;
+    const stock = Math.floor(Number(form.stock || 0));
+    if (
+      !Number.isFinite(costPrice) ||
+      costPrice < 0 ||
+      !Number.isFinite(sellPrice) ||
+      sellPrice < 0 ||
+      !Number.isFinite(mrp) ||
+      mrp < 0 ||
+      !Number.isFinite(stock) ||
+      stock < 0
+    ) {
+      return;
+    }
+
     setSaving(true);
     try {
       const payload = {
         name: form.name,
         unit: form.unit,
-        costPrice: Number(form.costPrice || 0),
-        mrp: form.mrp !== "" ? Number(form.mrp) : Number(form.sellPrice),
-        sellPrice: Number(form.sellPrice),
-        stock: Number(form.stock || 0),
+        costPrice,
+        mrp,
+        sellPrice,
+        stock,
         image: form.image || "",
       };
       if (form.id) {
@@ -105,7 +136,7 @@ export default function ProductsPage({
       name: p.name,
       unit: p.unit,
       costPrice: String(p.costPrice),
-      mrp: String(p.mrp || p.sellPrice),
+      mrp: String(p.mrp ?? p.sellPrice),
       sellPrice: String(p.sellPrice),
       stock: String(p.stock),
       image: p.image || "",
@@ -376,7 +407,7 @@ export default function ProductsPage({
                 {/* Mobile Inventory Cards */}
                 <div className="divide-y divide-zinc-100 md:hidden">
                   {filtered.map((p) => {
-                    const margin = Math.round((p.sellPrice - p.costPrice) * 100) / 100;
+                    const margin = round2(p.sellPrice - p.costPrice);
                     return (
                       <div key={p._id} className="space-y-2.5 p-3.5">
                         <div className="flex items-center gap-3">
@@ -397,6 +428,11 @@ export default function ProductsPage({
                               <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-semibold text-zinc-600">
                                 {p.unit}
                               </span>
+                              {p.pendingSync && (
+                                <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                  Pending
+                                </span>
+                              )}
                             </div>
                             <p className="mt-0.5 text-xs text-zinc-500 tabular-nums">
                               Sell ₹{p.sellPrice.toFixed(0)}
@@ -480,7 +516,7 @@ export default function ProductsPage({
                     </thead>
                     <tbody className="divide-y divide-zinc-100">
                       {filtered.map((p) => {
-                        const margin = Math.round((p.sellPrice - p.costPrice) * 100) / 100;
+                        const margin = round2(p.sellPrice - p.costPrice);
                         return (
                           <tr key={p._id} className="hover:bg-zinc-50">
                             <td className="px-2.5 py-2.5">
@@ -497,6 +533,11 @@ export default function ProductsPage({
                                   </div>
                                 )}
                                 <span className="font-semibold text-zinc-900">{p.name}</span>
+                                {p.pendingSync && (
+                                  <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                    Pending
+                                  </span>
+                                )}
                               </div>
                             </td>
                             <td className="px-2.5 py-2.5 text-xs text-zinc-600">{p.unit}</td>
@@ -504,7 +545,7 @@ export default function ProductsPage({
                               ₹{p.costPrice.toFixed(2)}
                             </td>
                             <td className="px-2.5 py-2.5 text-right tabular-nums text-zinc-400">
-                              ₹{(p.mrp || p.sellPrice).toFixed(2)}
+                              ₹{(p.mrp ?? p.sellPrice).toFixed(2)}
                             </td>
                             <td className="px-2.5 py-2.5 text-right font-semibold tabular-nums text-zinc-900">
                               ₹{p.sellPrice.toFixed(2)}

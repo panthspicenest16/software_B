@@ -16,6 +16,8 @@ export default function Navbar({
   onToggleSearch,
   searchQuery,
   onSearchChange,
+  syncStatus = { isOnline: true, pendingCount: 0, syncing: false },
+  onSyncNow,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const searchInputRef = useRef(null);
@@ -46,7 +48,7 @@ export default function Navbar({
             <h1 className="text-base font-bold tracking-tight text-zinc-900">{currentLabel}</h1>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {showSearchButton && (
               <button
                 type="button"
@@ -59,6 +61,54 @@ export default function Navbar({
                 aria-label="Toggle search"
               >
                 {searchOpen ? <CloseIcon className="h-4 w-4" /> : <SearchIcon className="h-4 w-4" />}
+              </button>
+            )}
+
+            {/* Online / Offline + Pending Sync Pill */}
+            <div
+              className={`flex items-center gap-1.5 rounded-lg border px-2 py-1.5 text-xs font-semibold tabular-nums ${
+                !syncStatus.isOnline
+                  ? "border-red-200 bg-red-50 text-red-700"
+                  : syncStatus.pendingCount > 0
+                  ? "border-amber-200 bg-amber-50 text-amber-800"
+                  : "border-zinc-200 bg-zinc-50 text-zinc-700"
+              }`}
+              title={
+                syncStatus.isOnline
+                  ? syncStatus.pendingCount > 0
+                    ? `${syncStatus.pendingCount} offline change(s) waiting to sync`
+                    : "Connected to server"
+                  : "Offline mode — changes are saved locally"
+              }
+            >
+              <span
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  !syncStatus.isOnline
+                    ? "bg-red-500"
+                    : syncStatus.pendingCount > 0
+                    ? "bg-amber-500"
+                    : "bg-emerald-500"
+                }`}
+              />
+              <span className="hidden sm:inline">
+                {syncStatus.isOnline ? "Online" : "Offline"}
+              </span>
+              {syncStatus.pendingCount > 0 && (
+                <span>
+                  {syncStatus.isOnline ? "· " : ""}
+                  {syncStatus.pendingCount} pending
+                </span>
+              )}
+            </div>
+
+            {(syncStatus.pendingCount > 0 || syncStatus.syncing) && onSyncNow && (
+              <button
+                type="button"
+                onClick={onSyncNow}
+                disabled={!syncStatus.isOnline || syncStatus.syncing}
+                className="cursor-pointer rounded-lg bg-zinc-900 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-zinc-800 active:scale-95 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                {syncStatus.syncing ? "Syncing..." : "Sync Now"}
               </button>
             )}
 

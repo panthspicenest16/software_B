@@ -2,6 +2,12 @@ import { useMemo, useState } from "react";
 
 const CATEGORY_PRESETS = ["Rent", "Electricity", "Staff", "Transport", "Tea/Snacks", "Misc"];
 
+const round2 = (n) => {
+  if (!Number.isFinite(n) || n === 0) return 0;
+  const sign = n < 0 ? -1 : 1;
+  return (sign * Math.round(Math.abs(n) * 100 + 1e-9)) / 100;
+};
+
 function formatDate(d = new Date()) {
   const yyyy = d.getFullYear();
   const mm = String(d.getMonth() + 1).padStart(2, "0");
@@ -29,19 +35,21 @@ export default function ExpensesPage({ expenses, onCreateExpense, onDeleteExpens
       }
     }
     return {
-      todayTotal: Math.round(todayTotal * 100) / 100,
-      allTotal: Math.round(allTotal * 100) / 100,
+      todayTotal: round2(todayTotal),
+      allTotal: round2(allTotal),
     };
   }, [expenses, today]);
 
   async function handleSubmit(e) {
     e.preventDefault();
+    const parsedAmount = Number(amount);
+    if (!Number.isFinite(parsedAmount) || parsedAmount <= 0) return;
     setSaving(true);
     try {
       await onCreateExpense({
         title,
         category,
-        amount: Number(amount),
+        amount: parsedAmount,
         paymentMode,
         expenseDate,
         note,
@@ -50,7 +58,7 @@ export default function ExpensesPage({ expenses, onCreateExpense, onDeleteExpens
       setAmount("");
       setNote("");
       setCategory("General");
-      setExpenseDate(today);
+      setExpenseDate(formatDate());
     } finally {
       setSaving(false);
     }
@@ -220,7 +228,14 @@ export default function ExpensesPage({ expenses, onCreateExpense, onDeleteExpens
                     <div key={exp._id} className="space-y-1.5 p-3.5 text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="truncate text-sm font-semibold text-zinc-900">{exp.title}</p>
+                          <p className="truncate text-sm font-semibold text-zinc-900">
+                            {exp.title}
+                            {exp.pendingSync && (
+                              <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                Pending
+                              </span>
+                            )}
+                          </p>
                           <p className="text-zinc-500">
                             {exp.expenseDate} · {exp.category} ·{" "}
                             <span className="uppercase">{exp.paymentMode}</span>
@@ -264,7 +279,14 @@ export default function ExpensesPage({ expenses, onCreateExpense, onDeleteExpens
                           <td className="px-2.5 py-2.5 text-xs text-zinc-600 whitespace-nowrap">
                             {exp.expenseDate}
                           </td>
-                          <td className="px-2.5 py-2.5 font-semibold text-zinc-900">{exp.title}</td>
+                          <td className="px-2.5 py-2.5 font-semibold text-zinc-900">
+                            {exp.title}
+                            {exp.pendingSync && (
+                              <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                                Pending
+                              </span>
+                            )}
+                          </td>
                           <td className="px-2.5 py-2.5 text-xs text-zinc-600">{exp.category}</td>
                           <td className="px-2.5 py-2.5">
                             <span

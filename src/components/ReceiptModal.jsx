@@ -10,6 +10,11 @@ export default function ReceiptModal({ sale, onClose }) {
             {new Date(sale.createdAt).toLocaleString()} ·{" "}
             <span className="font-semibold uppercase">{sale.paymentMode}</span>
           </p>
+          {sale.pendingSync && (
+            <span className="mt-1 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+              Saved Offline · Pending Sync
+            </span>
+          )}
         </div>
 
         <table className="mt-4 w-full text-xs">

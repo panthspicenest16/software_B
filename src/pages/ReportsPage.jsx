@@ -20,8 +20,9 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
   function applyPreset(key) {
     setPreset(key);
     const now = new Date();
-    let s = today;
-    let e = today;
+    const currentToday = formatDate(now);
+    let s = currentToday;
+    let e = currentToday;
     if (key === "yesterday") {
       const y = new Date(now);
       y.setDate(now.getDate() - 1);
@@ -40,6 +41,7 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
 
   function exportCsv() {
     if (!report?.sales?.length) return;
+    const csvCell = (val) => `"${String(val ?? "").replace(/"/g, '""')}"`;
     const header = [
       "BillNo",
       "DateTime",
@@ -54,10 +56,10 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
     const rows = report.sales.map((s) => {
       const itemsText = s.items.map((i) => `${i.productName} (${i.unit}) x${i.qty}`).join("; ");
       return [
-        s.billNo,
-        new Date(s.createdAt).toLocaleString(),
-        s.paymentMode,
-        `"${itemsText.replace(/"/g, '""')}"`,
+        csvCell(s.billNo),
+        csvCell(new Date(s.createdAt).toLocaleString()),
+        csvCell(s.paymentMode),
+        csvCell(itemsText),
         s.subtotal,
         s.discountAmount,
         s.total,
@@ -155,6 +157,13 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
             </button>
           </div>
         </section>
+
+        {/* Offline / Pending Sync Notice */}
+        {report?.offline && (
+          <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs font-medium text-amber-800">
+            Showing cached &amp; offline-recorded data. Connect to internet and sync for the full server report.
+          </div>
+        )}
 
         {/* KPI Cards */}
         <section className="grid grid-cols-2 gap-3 lg:grid-cols-6">
@@ -330,6 +339,11 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
                         >
                           {s.paymentMode}
                         </span>
+                        {s.pendingSync && (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                            Pending
+                          </span>
+                        )}
                       </div>
                       <span className="text-sm font-bold tabular-nums text-zinc-900">
                         ₹{s.total.toFixed(2)}
@@ -386,7 +400,14 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
                   <tbody className="divide-y divide-zinc-100">
                     {report.sales.map((s) => (
                       <tr key={s._id} className="hover:bg-zinc-50">
-                        <td className="px-2.5 py-2.5 font-bold text-zinc-900">#{s.billNo}</td>
+                        <td className="px-2.5 py-2.5 font-bold text-zinc-900">
+                          #{s.billNo}
+                          {s.pendingSync && (
+                            <span className="ml-1.5 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800">
+                              Pending
+                            </span>
+                          )}
+                        </td>
                         <td className="px-2.5 py-2.5 text-xs text-zinc-600 whitespace-nowrap">
                           {new Date(s.createdAt).toLocaleString()}
                         </td>

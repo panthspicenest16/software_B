@@ -1,5 +1,10 @@
-import { useEffect, useState } from "react";
-import { api } from "./api/client";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  api,
+  getSyncStatus,
+  subscribeOfflineState,
+  syncPendingQueue,
+} from "./api/client";
 import Navbar from "./components/Navbar";
 import ReceiptModal from "./components/ReceiptModal";
 import BillingPage from "./pages/BillingPage";
@@ -20,10 +25,30 @@ export default function App() {
   const [submittingSale, setSubmittingSale] = useState(false);
   const [receiptSale, setReceiptSale] = useState(null);
   const [toast, setToast] = useState(null);
+  const [syncStatus, setSyncStatus] = useState(() => getSyncStatus());
+  const toastTimerRef = useRef(null);
+  const prevOnlineRef = useRef(syncStatus.isOnline);
+  const reportRef = useRef(null);
+
+  useEffect(() => {
+    reportRef.current = report;
+  }, [report]);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   function showToast(message, isError = false) {
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
     setToast({ message, isError });
-    setTimeout(() => setToast(null), 3200);
+    toastTimerRef.current = setTimeout(() => {
+      setToast(null);
+      toastTimerRef.current = null;
+    }, 3200);
   }
 
   async function refreshProducts() {
@@ -66,11 +91,70 @@ export default function App() {
     }
   }
 
+  const handleLoadReport = useCallback(async (start, end) => {
+    setReportLoading(true);
+    try {
+      const data = await api.getReport(start, end);
+      setReport(data);
+    } catch (err) {
+      showToast(err.message, true);
+    } finally {
+      setReportLoading(false);
+    }
+  }, []);
+
+  const handleSyncNow = useCallback(async ({ silent = false } = {}) => {
+    const result = await syncPendingQueue();
+    if (result.offline) {
+      if (!silent) showToast("Still offline — changes saved locally", true);
+      return result;
+    }
+
+    const currentReport = reportRef.current;
+    await Promise.all([
+      refreshProducts(),
+      refreshExpenses(),
+      refreshTodaySummary(),
+      currentReport
+        ? handleLoadReport(currentReport.startDate, currentReport.endDate)
+        : Promise.resolve(),
+    ]);
+
+    if (result.error) {
+      showToast(result.error, true);
+    } else if (result.synced > 0 || result.skipped > 0) {
+      const parts = [];
+      if (result.synced > 0) parts.push(`Synced ${result.synced}`);
+      if (result.skipped > 0) parts.push(`skipped ${result.skipped}`);
+      if (result.remaining > 0) parts.push(`${result.remaining} remaining`);
+      showToast(parts.join(" · "));
+    } else if (!silent) {
+      showToast("All changes are already synced");
+    }
+    return result;
+  }, [handleLoadReport]);
+
   useEffect(() => {
     refreshProducts();
     refreshExpenses();
     refreshTodaySummary();
-  }, []);
+
+    const initial = getSyncStatus();
+    if (initial.isOnline && initial.pendingCount > 0) {
+      handleSyncNow({ silent: true });
+    }
+
+    const unsubscribe = subscribeOfflineState((nextStatus) => {
+      setSyncStatus(nextStatus);
+      const cameOnline = !prevOnlineRef.current && nextStatus.isOnline;
+      prevOnlineRef.current = nextStatus.isOnline;
+      if (cameOnline && nextStatus.pendingCount > 0 && !nextStatus.syncing) {
+        handleSyncNow({ silent: true });
+      }
+    });
+
+    return unsubscribe;
+  }, [handleSyncNow]);
 
   function handleTabChange(tab) {
     setActiveTab(tab);
@@ -108,11 +192,17 @@ export default function App() {
   async function handleCheckout(payload) {
     setSubmittingSale(true);
     try {
-      const { sale } = await api.createSale(payload);
+      const res = await api.createSale(payload);
+      const { sale } = res;
       setCart({});
-      await Promise.all([refreshProducts(), refreshTodaySummary()]);
+      await Promise.all([
+        refreshProducts(),
+        refreshTodaySummary(),
+        report ? handleLoadReport(report.startDate, report.endDate) : Promise.resolve(),
+      ]);
       setReceiptSale(sale);
-      showToast(`Bill #${sale.billNo} saved (${sale.paymentMode.toUpperCase()} ₹${sale.total.toFixed(2)})`);
+      const prefix = res.offline ? "Saved offline · " : "";
+      showToast(`${prefix}Bill #${sale.billNo} (${sale.paymentMode.toUpperCase()} ₹${sale.total.toFixed(2)})`);
       return true;
     } catch (err) {
       showToast(err.message, true);
@@ -124,9 +214,9 @@ export default function App() {
 
   async function handleCreateProduct(body) {
     try {
-      await api.createProduct(body);
+      const res = await api.createProduct(body);
       await refreshProducts();
-      showToast("Product added");
+      showToast(res?.offline ? "Product saved offline (pending sync)" : "Product added");
     } catch (err) {
       showToast(err.message, true);
       throw err;
@@ -135,9 +225,9 @@ export default function App() {
 
   async function handleUpdateProduct(id, body) {
     try {
-      await api.updateProduct(id, body);
+      const res = await api.updateProduct(id, body);
       await refreshProducts();
-      showToast("Product updated");
+      showToast(res?.offline ? "Product update saved offline" : "Product updated");
     } catch (err) {
       showToast(err.message, true);
       throw err;
@@ -156,41 +246,33 @@ export default function App() {
   async function handleDeleteProduct(id, name) {
     if (!window.confirm(`Delete "${name}"?`)) return;
     try {
-      await api.deleteProduct(id);
+      const res = await api.deleteProduct(id);
       setCart((prev) => {
         const copy = { ...prev };
         delete copy[id];
         return copy;
       });
       await refreshProducts();
-      showToast("Product deleted");
+      showToast(res?.offline ? "Product delete queued offline" : "Product deleted");
     } catch (err) {
       showToast(err.message, true);
-    }
-  }
-
-  async function handleLoadReport(start, end) {
-    setReportLoading(true);
-    try {
-      const data = await api.getReport(start, end);
-      setReport(data);
-    } catch (err) {
-      showToast(err.message, true);
-    } finally {
-      setReportLoading(false);
     }
   }
 
   async function handleDeleteSale(id, billNo) {
     if (!window.confirm(`Delete Bill #${billNo}? Stock will be restored.`)) return;
     try {
-      await api.deleteSale(id);
+      const res = await api.deleteSale(id);
       await Promise.all([
         refreshProducts(),
         refreshTodaySummary(),
         handleLoadReport(report?.startDate, report?.endDate),
       ]);
-      showToast(`Bill #${billNo} deleted & stock restored`);
+      showToast(
+        res?.offline
+          ? `Bill #${billNo} deleted offline & stock restored`
+          : `Bill #${billNo} deleted & stock restored`
+      );
     } catch (err) {
       showToast(err.message, true);
     }
@@ -198,12 +280,12 @@ export default function App() {
 
   async function handleCreateExpense(body) {
     try {
-      await api.createExpense(body);
+      const res = await api.createExpense(body);
       await Promise.all([
         refreshExpenses(),
         report ? handleLoadReport(report.startDate, report.endDate) : Promise.resolve(),
       ]);
-      showToast("Expense saved");
+      showToast(res?.offline ? "Expense saved offline (pending sync)" : "Expense saved");
     } catch (err) {
       showToast(err.message, true);
       throw err;
@@ -213,12 +295,12 @@ export default function App() {
   async function handleDeleteExpense(id, title) {
     if (!window.confirm(`Delete expense "${title}"?`)) return;
     try {
-      await api.deleteExpense(id);
+      const res = await api.deleteExpense(id);
       await Promise.all([
         refreshExpenses(),
         report ? handleLoadReport(report.startDate, report.endDate) : Promise.resolve(),
       ]);
-      showToast("Expense deleted");
+      showToast(res?.offline ? "Expense delete queued offline" : "Expense deleted");
     } catch (err) {
       showToast(err.message, true);
     }
@@ -234,6 +316,8 @@ export default function App() {
         onToggleSearch={handleToggleSearch}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
+        syncStatus={syncStatus}
+        onSyncNow={() => handleSyncNow({ silent: false })}
       />
 
       <main className="no-print flex-1 min-h-0 overflow-hidden">

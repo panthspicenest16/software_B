@@ -136,8 +136,12 @@ export default function BillPanel({
               id="discountInput"
               type="number"
               min="0"
+              max={discountType === "percent" ? 100 : subtotal}
               step="any"
               value={discountValue}
+              onKeyDown={(e) => {
+                if (["e", "E", "+", "-"].includes(e.key)) e.preventDefault();
+              }}
               onChange={(e) => onDiscountValueChange(e.target.value)}
               placeholder="0"
               className="w-20 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1 text-right text-sm font-semibold tabular-nums text-zinc-900 focus:border-zinc-900 focus:bg-white focus:outline-none"

@@ -1,8 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import ProductCard from "../components/ProductCard";
 import BillPanel from "../components/BillPanel";
 
-const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+const round2 = (n) => {
+  if (!Number.isFinite(n) || n === 0) return 0;
+  const sign = n < 0 ? -1 : 1;
+  return (sign * Math.round(Math.abs(n) * 100 + 1e-9)) / 100;
+};
 
 export default function BillingPage({
   products,
@@ -49,7 +53,9 @@ export default function BillingPage({
     [cartItems]
   );
 
-  const parsedDiscount = Math.max(0, Number(discountValue) || 0);
+  const parsedDiscount = Number.isFinite(Number(discountValue))
+    ? Math.max(0, Number(discountValue))
+    : 0;
   const clampedDiscountValue =
     discountType === "percent" ? Math.min(parsedDiscount, 100) : Math.min(parsedDiscount, subtotal);
   const discountAmount =
@@ -58,9 +64,40 @@ export default function BillingPage({
       : round2(clampedDiscountValue);
   const total = round2(Math.max(0, subtotal - discountAmount));
 
+  useEffect(() => {
+    if (discountValue === "") return;
+    const num = Number(discountValue);
+    if (!Number.isFinite(num) || num < 0) {
+      setDiscountValue("0");
+      return;
+    }
+    const maxVal = discountType === "percent" ? 100 : subtotal;
+    if (num > maxVal) {
+      setDiscountValue(String(maxVal));
+    }
+  }, [subtotal, discountType, discountValue]);
+
   function handleDiscountTypeChange(nextType) {
     setDiscountType(nextType);
     setDiscountValue("");
+  }
+
+  function handleDiscountValueChange(rawVal) {
+    if (rawVal === "") {
+      setDiscountValue("");
+      return;
+    }
+    const num = Number(rawVal);
+    if (!Number.isFinite(num) || num < 0) {
+      setDiscountValue("0");
+      return;
+    }
+    const maxVal = discountType === "percent" ? 100 : subtotal;
+    if (num > maxVal) {
+      setDiscountValue(String(maxVal));
+      return;
+    }
+    setDiscountValue(rawVal);
   }
 
   async function handleCheckout(paymentMode) {
@@ -148,7 +185,7 @@ export default function BillingPage({
         onAddToCart={onAddToCart}
         onRemoveFromCart={onRemoveFromCart}
         onDiscountTypeChange={handleDiscountTypeChange}
-        onDiscountValueChange={setDiscountValue}
+        onDiscountValueChange={handleDiscountValueChange}
         onClearCart={() => {
           onClearCart();
           setDiscountValue("");
