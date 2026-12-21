@@ -27,4 +27,14 @@ export const api = {
     return request(`/api/sales/report?${params.toString()}`);
   },
   deleteSale: (id) => request(`/api/sales/${id}`, { method: "DELETE" }),
+
+  getExpenses: (start, end) => {
+    const params = new URLSearchParams();
+    if (start) params.set("start", start);
+    if (end) params.set("end", end);
+    const qs = params.toString();
+    return request(`/api/expenses${qs ? `?${qs}` : ""}`);
+  },
+  createExpense: (body) => request("/api/expenses", { method: "POST", body: JSON.stringify(body) }),
+  deleteExpense: (id) => request(`/api/expenses/${id}`, { method: "DELETE" }),
 };

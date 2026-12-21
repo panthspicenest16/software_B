@@ -81,6 +81,8 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
     totalDiscount: 0,
     netSales: 0,
     totalCost: 0,
+    salesProfit: 0,
+    totalExpense: 0,
     totalProfit: 0,
     cashSales: 0,
     onlineSales: 0,
@@ -155,7 +157,7 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
         </section>
 
         {/* KPI Cards */}
-        <section className="grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <section className="grid grid-cols-2 gap-3 lg:grid-cols-6">
           <div className="rounded-xl border border-zinc-200 bg-white p-3.5">
             <p className="text-[11px] font-semibold uppercase text-zinc-500">Net Sales</p>
             <p className="mt-1 text-xl font-bold tabular-nums text-zinc-900">
@@ -185,15 +187,27 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
           </div>
 
           <div className="rounded-xl border border-zinc-200 bg-white p-3.5">
-            <p className="text-[11px] font-semibold uppercase text-zinc-500">Cost</p>
+            <p className="text-[11px] font-semibold uppercase text-zinc-500">Product Cost</p>
             <p className="mt-1 text-xl font-bold tabular-nums text-zinc-900">
               ₹{summary.totalCost.toFixed(2)}
             </p>
-            <p className="mt-0.5 text-xs text-zinc-500">Purchase cost</p>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              Sales Profit ₹{(summary.salesProfit ?? summary.totalProfit).toFixed(0)}
+            </p>
           </div>
 
-          <div className="col-span-2 rounded-xl border border-zinc-200 bg-white p-3.5 lg:col-span-1">
-            <p className="text-[11px] font-semibold uppercase text-zinc-500">Profit / Loss</p>
+          <div className="rounded-xl border border-zinc-200 bg-white p-3.5">
+            <p className="text-[11px] font-semibold uppercase text-zinc-500">Expenses</p>
+            <p className="mt-1 text-xl font-bold tabular-nums text-red-600">
+              ₹{(summary.totalExpense || 0).toFixed(2)}
+            </p>
+            <p className="mt-0.5 text-xs text-zinc-500">
+              {report?.expenses?.length || 0} entries
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-zinc-200 bg-white p-3.5">
+            <p className="text-[11px] font-semibold uppercase text-zinc-500">Net Profit / Loss</p>
             <p
               className={`mt-1 text-xl font-bold tabular-nums ${
                 summary.totalProfit >= 0 ? "text-emerald-600" : "text-red-600"
@@ -202,7 +216,7 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
               ₹{summary.totalProfit.toFixed(2)}
             </p>
             <p className="mt-0.5 text-xs text-zinc-500">
-              {summary.totalProfit >= 0 ? "Net Profit" : "Net Loss"}
+              {summary.totalProfit >= 0 ? "After Expenses" : "Net Loss"}
             </p>
           </div>
         </section>
@@ -230,6 +244,7 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
                     <div className="flex flex-wrap items-center justify-between gap-2 text-zinc-500 tabular-nums">
                       <span>Cash ₹{d.cashSales.toFixed(0)} · Online ₹{d.onlineSales.toFixed(0)}</span>
                       <span className="text-amber-600">Disc ₹{d.totalDiscount.toFixed(0)}</span>
+                      <span className="text-red-600">Exp ₹{(d.totalExpense || 0).toFixed(0)}</span>
                       <span className={d.totalProfit >= 0 ? "font-bold text-emerald-600" : "font-bold text-red-600"}>
                         {d.totalProfit >= 0 ? "Profit" : "Loss"} ₹{d.totalProfit.toFixed(2)}
                       </span>
@@ -250,7 +265,8 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
                       <th className="px-2.5 py-2 text-right">Discount</th>
                       <th className="px-2.5 py-2 text-right">Net Sales</th>
                       <th className="px-2.5 py-2 text-right">Cost</th>
-                      <th className="px-2.5 py-2 text-right">Profit/Loss</th>
+                      <th className="px-2.5 py-2 text-right">Expenses</th>
+                      <th className="px-2.5 py-2 text-right">Net Profit/Loss</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-100">
@@ -268,6 +284,9 @@ export default function ReportsPage({ report, loading, onLoadReport, onViewRecei
                         </td>
                         <td className="px-2.5 py-2.5 text-right tabular-nums text-zinc-600">
                           ₹{d.totalCost.toFixed(2)}
+                        </td>
+                        <td className="px-2.5 py-2.5 text-right tabular-nums text-red-600">
+                          ₹{(d.totalExpense || 0).toFixed(2)}
                         </td>
                         <td
                           className={`px-2.5 py-2.5 text-right font-bold tabular-nums ${

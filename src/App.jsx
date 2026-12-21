@@ -4,6 +4,7 @@ import Navbar from "./components/Navbar";
 import ReceiptModal from "./components/ReceiptModal";
 import BillingPage from "./pages/BillingPage";
 import ProductsPage from "./pages/ProductsPage";
+import ExpensesPage from "./pages/ExpensesPage";
 import ReportsPage from "./pages/ReportsPage";
 
 export default function App() {
@@ -11,6 +12,7 @@ export default function App() {
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [products, setProducts] = useState([]);
+  const [expenses, setExpenses] = useState([]);
   const [cart, setCart] = useState({});
   const [todaySales, setTodaySales] = useState(0);
   const [report, setReport] = useState(null);
@@ -55,8 +57,18 @@ export default function App() {
     }
   }
 
+  async function refreshExpenses() {
+    try {
+      const data = await api.getExpenses();
+      setExpenses(data.expenses || []);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
   useEffect(() => {
     refreshProducts();
+    refreshExpenses();
     refreshTodaySummary();
   }, []);
 
@@ -184,6 +196,34 @@ export default function App() {
     }
   }
 
+  async function handleCreateExpense(body) {
+    try {
+      await api.createExpense(body);
+      await Promise.all([
+        refreshExpenses(),
+        report ? handleLoadReport(report.startDate, report.endDate) : Promise.resolve(),
+      ]);
+      showToast("Expense saved");
+    } catch (err) {
+      showToast(err.message, true);
+      throw err;
+    }
+  }
+
+  async function handleDeleteExpense(id, title) {
+    if (!window.confirm(`Delete expense "${title}"?`)) return;
+    try {
+      await api.deleteExpense(id);
+      await Promise.all([
+        refreshExpenses(),
+        report ? handleLoadReport(report.startDate, report.endDate) : Promise.resolve(),
+      ]);
+      showToast("Expense deleted");
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  }
+
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-zinc-50 text-zinc-900">
       <Navbar
@@ -219,6 +259,14 @@ export default function App() {
             onUpdateProduct={handleUpdateProduct}
             onAdjustStock={handleAdjustStock}
             onDeleteProduct={handleDeleteProduct}
+          />
+        )}
+
+        {activeTab === "expenses" && (
+          <ExpensesPage
+            expenses={expenses}
+            onCreateExpense={handleCreateExpense}
+            onDeleteExpense={handleDeleteExpense}
           />
         )}
 

@@ -4,7 +4,8 @@ import { CloseIcon, MenuIcon, SearchIcon } from "./Icons";
 const NAV_ITEMS = [
   { id: "billing", label: "Billing", desc: "Counter POS & checkout" },
   { id: "products", label: "Products & Stock", desc: "Add items, prices & stock" },
-  { id: "reports", label: "Sales & Reports", desc: "Daily sales, discount & profit/loss" },
+  { id: "expenses", label: "Expenses", desc: "Add shop & daily expenses" },
+  { id: "reports", label: "Sales & Reports", desc: "Daily sales, expenses & profit/loss" },
 ];
 
 export default function Navbar({
